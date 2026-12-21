@@ -30,6 +30,13 @@ if [ -z "$CONNECTED" ]; then
     exit 0
 fi
 
+# The unlock fix only targets the multi-monitor desk layout. Saving a laptop-only
+# layout would make it drag the panel to +0+0 once the external monitors are back.
+if [ "$(echo "$CONNECTED" | wc -l)" -lt 2 ]; then
+    log "only one output connected, keeping the multi-monitor layout"
+    exit 0
+fi
+
 # Sanity guard: only capture when every connected output has an active mode.
 # If any output is mode-less the layout is mid-transition/broken — don't persist it.
 while IFS= read -r line; do

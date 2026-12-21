@@ -737,3 +737,5 @@ MetaMode 3 màn gồm 2 màn không tồn tại, X bỏ nó và chỉ giữ `DP-
 ### Đã sửa
 
 Sau bước chờ hub, nếu output nào trong `EXPECTED_LAYOUT` không ở trạng thái `connected` trong `xrandr --query` thì ghi `Skipping restore: <output> is not plugged in` và dừng, không modeset. Output đã cắm nhưng chưa bật (`no_active_mode`) vẫn được sửa như trước. Đường sửa lúc đang khoá đã dừng sẵn khi `all_outputs_active` sai nên không cần đổi.
+
+`monitor-fix-resync.sh` cũng bỏ qua khi chỉ có 1 output. Lưu Display Settings lúc chỉ có laptop (ghi cấu hình chỉ-`DP-4` vào `monitors.xml`) từng làm resync ghi đè `layout.env` thành `LAYOUT=DP-4 2560x1600+0+0`. Khi cắm lại 3 màn, script mở khoá sẽ kéo panel về `+0+0`, chồng lên `HDMI-0`.
