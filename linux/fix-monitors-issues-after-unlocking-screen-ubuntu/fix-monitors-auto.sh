@@ -216,6 +216,17 @@ restore_monitors() {
         poll_count=3
     fi
 
+    # Forcing a layout with an unplugged monitor fails, and Mutter then rebuilds a
+    # laptop-only config at an automatic 200% scale.
+    local xrandr_output output
+    xrandr_output=$(xrandr --query 2>/dev/null)
+    for output in "${!EXPECTED_LAYOUT[@]}"; do
+        if ! echo "$xrandr_output" | grep -q "^${output} connected"; then
+            log_msg "Skipping restore: ${output} is not plugged in"
+            return
+        fi
+    done
+
     # Step 2: Check layout
     local status
     for i in $(seq 1 $poll_count); do

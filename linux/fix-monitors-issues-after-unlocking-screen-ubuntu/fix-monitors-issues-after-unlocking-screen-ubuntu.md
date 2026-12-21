@@ -712,3 +712,28 @@ journalctl --since "<giờ>" -o short-iso | grep -E "DFP-1: disconnected|Setting
 ```
 
 `gkr-pam: unlocked login keyring` là lúc nhập mật khẩu đúng; `Setting mode` là mỗi lần modeset (mỗi lần màn chớp đen).
+
+## Cập nhật 2026-12-21: bỏ qua khi không cắm màn ngoài
+
+### Triệu chứng
+
+Dùng laptop không cắm màn ngoài, mở khoá xong thì chữ toàn desktop to gấp đôi (`xrdb -query` → `Xft.dpi: 317`).
+
+### Nguyên nhân
+
+Script luôn coi như đủ 3 màn. Log lần mở khoá 09:32:
+
+```
+09:32:09: Screen unlocked, starting monitor restore...
+09:32:29: WARNING: not all outputs active after 20s, trying anyway
+09:32:32: Layout issue: not_connected:HDMI-0 — applying MetaMode...
+09:32:34: Attempt 1 failed (rc=1): /usr/bin/xrandr: cannot find mode 1920x1080
+...
+09:32:50: WARNING: All 5 attempts failed. Final state:
+```
+
+MetaMode 3 màn gồm 2 màn không tồn tại, X bỏ nó và chỉ giữ `DP-4`. Mutter dựng lại cấu hình, nhưng `monitors.xml` không có cấu hình chỉ-laptop nên tự chọn scale 200%. Nhân với `text-scaling-factor` 1.65: 96 × 2 × 1.65 ≈ 317 DPI.
+
+### Đã sửa
+
+Sau bước chờ hub, nếu output nào trong `EXPECTED_LAYOUT` không ở trạng thái `connected` trong `xrandr --query` thì ghi `Skipping restore: <output> is not plugged in` và dừng, không modeset. Output đã cắm nhưng chưa bật (`no_active_mode`) vẫn được sửa như trước. Đường sửa lúc đang khoá đã dừng sẵn khi `all_outputs_active` sai nên không cần đổi.
