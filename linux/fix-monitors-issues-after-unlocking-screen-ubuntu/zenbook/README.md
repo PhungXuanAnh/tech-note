@@ -16,8 +16,17 @@ lưu trong `~/.config/monitors.xml`:
 - Lúc màn hình khóa đang sáng và ngay khi mở khóa: sửa cả độ phân giải lẫn vị trí.
 - Từ 30 giây sau khi mở khóa: chỉ sửa khi `DP-1` không còn 1920x1080, để không giành lại lúc đổi vị
   trí màn trong Settings. Layout mới được dùng sau khi bấm "Keep Changes".
+- Khi đang khóa, nếu màn bị sáng lên lại trong lúc GNOME muốn tắt: chờ 5 giây rồi tắt lại, tối đa
+  một lần mỗi lần khóa để tránh nháy liên tục.
 - Không làm gì khi màn đang ngủ hoặc không đủ cả 3 màn. Sửa hỏng 3 lần liên tiếp thì dừng tới lần
   khóa/mở khóa sau.
+
+## Giới hạn: màn vẫn sáng khi khóa máy
+
+Khoảng 10 giây sau khi các màn tắt, màn cắm HDMI trực tiếp (`HDMI-1`) tự ngắt kết nối 0,6 giây rồi
+nối lại (đo 24/12/2026). GNOME sắp xếp lại layout và làm sáng cả 3 màn, nên lần tắt lại của script
+chỉ giữ tối được khoảng 12 giây. Muốn hết hẳn phải chặn từ màn HDMI, ví dụ tắt chế độ ngủ sâu trong
+menu của màn.
 
 ## Cài đặt
 

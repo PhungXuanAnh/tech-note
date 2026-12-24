@@ -21,6 +21,7 @@ ADAPTER_MODELINE = "138.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync
 
 SETTLE_MS = 250
 WAKE_POLL_MS = 300
+BLANK_DELAY_MS = 5000
 POSITION_CHECK_SECONDS = 30
 MAX_FAILED_FIXES = 3
 
@@ -75,6 +76,12 @@ def monitors_awake():
     return dpms_file.read_text().strip() == "On"
 
 
+def gnome_blanked_monitors():
+    """Tell whether X still counts the monitors as off, even if a modeset lit them up."""
+    screen_state = subprocess.run(["xset", "q"], capture_output=True, text=True, timeout=15).stdout
+    return "Monitor is Off" in screen_state
+
+
 def add_adapter_mode(xrandr_output):
     if ADAPTER_MODE not in xrandr_output:
         xrandr("--newmode", ADAPTER_MODE, *ADAPTER_MODELINE.split())
@@ -98,6 +105,8 @@ class MonitorRestorer:
         self.check_positions_until = 0
         self.failed_fixes = 0
         self.pending_check = None
+        self.pending_blank = None
+        self.blanked_again = False
 
         self.session_bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         self.subscribe("org.gnome.Mutter.DisplayConfig", "MonitorsChanged", self.on_monitors_changed)
@@ -114,6 +123,7 @@ class MonitorRestorer:
     def on_lock_changed(self, _connection, _sender, _path, _interface, _signal, parameters):
         self.locked = parameters.unpack()[0]
         self.failed_fixes = 0
+        self.blanked_again = False
         log("locked" if self.locked else "unlocked")
         if not self.locked:
             self.check_with_positions()
@@ -126,6 +136,23 @@ class MonitorRestorer:
     def run_pending_check(self):
         self.pending_check = None
         self.check()
+        if self.locked:
+            self.schedule_blank()
+        return GLib.SOURCE_REMOVE
+
+    def schedule_blank(self):
+        if self.pending_blank:
+            GLib.source_remove(self.pending_blank)
+        self.pending_blank = GLib.timeout_add(BLANK_DELAY_MS, self.blank_again)
+
+    def blank_again(self):
+        self.pending_blank = None
+        # Blanking can make a monitor reconnect and light up again, so doing it
+        # more than once per lock could blink all night.
+        if self.locked and not self.blanked_again and monitors_awake() and gnome_blanked_monitors():
+            self.blanked_again = True
+            log("monitors lit up while locked, blanking them again")
+            subprocess.run(["xset", "dpms", "force", "off"], timeout=15)
         return GLib.SOURCE_REMOVE
 
     def check_with_positions(self):
