@@ -1,0 +1,12 @@
+[Unit]
+Description=Restore the ZenBook monitor layout after the screens wake or unlock
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=%h/repo/tech-note/linux/fix-monitors-issues-after-unlocking-screen-ubuntu/zenbook/restore_monitors.py
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

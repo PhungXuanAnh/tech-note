@@ -1,0 +1,34 @@
+# ZenBook: tự khôi phục layout 3 màn hình
+
+Dành cho ZenBook (Intel i915, X11, GNOME 42). Bản ở thư mục cha dành cho Legion (NVIDIA).
+
+## Lỗi
+
+Màn nối qua bộ chuyển USB-C sang HDMI (`DP-1`) đôi khi bị hạ băng thông và mất chế độ 1920x1080
+(148,5 MHz). GNOME không dùng được layout đã lưu nên xếp cả 3 màn thành một hàng ngang, `DP-1` còn
+1680x1050.
+
+## Cách sửa
+
+`restore_monitors.py` thêm chế độ `1080rb` (1920x1080, 138,5 MHz) cho `DP-1` rồi áp lại layout đang
+lưu trong `~/.config/monitors.xml`:
+
+- Lúc màn hình khóa đang sáng và ngay khi mở khóa: sửa cả độ phân giải lẫn vị trí.
+- Từ 30 giây sau khi mở khóa: chỉ sửa khi `DP-1` không còn 1920x1080, để không giành lại lúc đổi vị
+  trí màn trong Settings. Layout mới được dùng sau khi bấm "Keep Changes".
+- Không làm gì khi màn đang ngủ hoặc không đủ cả 3 màn. Sửa hỏng 3 lần liên tiếp thì dừng tới lần
+  khóa/mở khóa sau.
+
+## Cài đặt
+
+```bash
+systemctl --user enable --now "$PWD/zenbook-monitors.service"
+```
+
+## Xem log, tạm dừng, gỡ
+
+```bash
+journalctl --user -u zenbook-monitors.service -f
+systemctl --user stop zenbook-monitors.service
+systemctl --user disable --now zenbook-monitors.service
+```
