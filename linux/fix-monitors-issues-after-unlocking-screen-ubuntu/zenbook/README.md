@@ -11,7 +11,8 @@ Màn nối qua bộ chuyển USB-C sang HDMI (`DP-1`) đôi khi bị hạ băng 
 ## Cách sửa
 
 `restore_monitors.py` thêm chế độ `1080rb` (1920x1080, 138,5 MHz) cho `DP-1` rồi áp lại layout đang
-lưu trong `~/.config/monitors.xml`:
+lưu trong `~/.config/monitors.xml`. Nếu băng thông tụt thêm nên `1080rb` cũng bị từ chối, script dùng
+`1080p50` (1920x1080 ở 50 Hz, 115,5 MHz):
 
 - Lúc màn hình khóa đang sáng và ngay khi mở khóa: sửa cả độ phân giải lẫn vị trí.
 - Từ 30 giây sau khi mở khóa: chỉ sửa khi `DP-1` không còn 1920x1080, để không giành lại lúc đổi vị
@@ -20,6 +21,17 @@ lưu trong `~/.config/monitors.xml`:
   một lần mỗi lần khóa để tránh nháy liên tục.
 - Không làm gì khi màn đang ngủ hoặc không đủ cả 3 màn. Sửa hỏng 3 lần liên tiếp thì dừng tới lần
   khóa/mở khóa sau.
+
+## Khi đường truyền yếu dần
+
+Mỗi lần đổi chế độ thất bại có thể làm đường truyền của `DP-1` tụt thêm (25/12/2026: sau vài lần thử
+liên tiếp chỉ còn 1280x800). Vì vậy script:
+
+- Xem cả `link-status`: đúng độ phân giải mà link `Bad` thì vẫn tính là hỏng, vì màn có thể đang đen.
+- Bỏ hẳn chế độ vừa thất bại, theo thứ tự `1080rb` → `1080p50` → chế độ lớn nhất driver còn cho dùng.
+- Chỉ thử lại 60 Hz khi driver cho dùng lại 1920x1080 gốc, tức là đường truyền đã hồi phục.
+
+Muốn về lại 60 Hz: rút bộ chuyển USB-C, chờ 5 giây rồi cắm lại (đã chạy được 25/12/2026).
 
 ## Giới hạn: màn vẫn sáng khi khóa máy
 

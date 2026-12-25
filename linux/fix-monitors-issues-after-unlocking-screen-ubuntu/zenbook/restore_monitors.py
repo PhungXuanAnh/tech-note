@@ -13,15 +13,18 @@ MONITORS_XML = Path.home() / ".config/monitors.xml"
 OUTPUTS = {"eDP-1", "HDMI-1", "DP-1"}
 
 # The USB-C adapter sometimes drops to a bandwidth too low for the standard
-# 148.5 MHz 1080p mode. This reduced-blanking mode needs only 138.5 MHz.
+# 148.5 MHz 1080p mode. These need less: 60 Hz first, then 50 Hz if that fails.
 ADAPTER_OUTPUT = "DP-1"
 ADAPTER_SIZE = "1920x1080"
-ADAPTER_MODE = "1080rb"
-ADAPTER_MODELINE = "138.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync"
+ADAPTER_MODELINES = {
+    "1080rb": "138.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync",
+    "1080p50": "115.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync",
+}
 
 SETTLE_MS = 250
 WAKE_POLL_MS = 300
 BLANK_DELAY_MS = 5000
+LINK_CHECK_SECONDS = 1
 POSITION_CHECK_SECONDS = 30
 MAX_FAILED_FIXES = 3
 
@@ -36,7 +39,7 @@ def xrandr(*args):
     )
 
 
-def saved_layout():
+def saved_layout(adapter_size):
     """Return ({output: "WxH+X+Y"}, primary output) from monitors.xml, or None."""
     for configuration in ET.parse(MONITORS_XML).iter("configuration"):
         layout = {}
@@ -47,7 +50,7 @@ def saved_layout():
             height = logical_monitor.findtext("monitor/mode/height")
             size = f"{width}x{height}"
             if output == ADAPTER_OUTPUT:
-                size = ADAPTER_SIZE
+                size = adapter_size
             layout[output] = f"{size}+{logical_monitor.findtext('x')}+{logical_monitor.findtext('y')}"
             if logical_monitor.findtext("primary") == "yes":
                 primary = output
@@ -71,6 +74,23 @@ def current_layout(xrandr_output):
     return layout, primary
 
 
+def adapter_status(xrandr_output):
+    """Return (whether the link is good, modes the driver offers, largest first)."""
+    link_good = True
+    modes = []
+    in_adapter_section = False
+    for line in xrandr_output.splitlines():
+        if re.match(r"\S", line):
+            in_adapter_section = line.startswith(f"{ADAPTER_OUTPUT} ")
+        elif in_adapter_section and "link-status:" in line:
+            link_good = line.split()[1] == "Good"
+        elif in_adapter_section and "MHz" in line:
+            mode = line.split()[0]
+            if mode not in ADAPTER_MODELINES:
+                modes.append(mode)
+    return link_good, modes
+
+
 def monitors_awake():
     [dpms_file] = Path("/sys/class/drm").glob("card*-eDP-1/dpms")
     return dpms_file.read_text().strip() == "On"
@@ -82,17 +102,18 @@ def gnome_blanked_monitors():
     return "Monitor is Off" in screen_state
 
 
-def add_adapter_mode(xrandr_output):
-    if ADAPTER_MODE not in xrandr_output:
-        xrandr("--newmode", ADAPTER_MODE, *ADAPTER_MODELINE.split())
-    xrandr("--addmode", ADAPTER_OUTPUT, ADAPTER_MODE)
+def add_adapter_modes(xrandr_output):
+    for mode, modeline in ADAPTER_MODELINES.items():
+        if mode not in xrandr_output:
+            xrandr("--newmode", mode, *modeline.split())
+        xrandr("--addmode", ADAPTER_OUTPUT, mode)
 
 
-def apply_layout(layout, primary):
+def apply_layout(layout, primary, adapter_mode):
     args = []
     for output, geometry in layout.items():
         size, x, y = geometry.split("+")
-        mode = ADAPTER_MODE if output == ADAPTER_OUTPUT else size
+        mode = adapter_mode if output == ADAPTER_OUTPUT else size
         args += ["--output", output, "--mode", mode, "--pos", f"{x}x{y}"]
         if output == primary:
             args.append("--primary")
@@ -104,6 +125,7 @@ class MonitorRestorer:
         self.locked = False
         self.check_positions_until = 0
         self.failed_fixes = 0
+        self.untried_modes = list(ADAPTER_MODELINES)
         self.pending_check = None
         self.pending_blank = None
         self.blanked_again = False
@@ -159,12 +181,21 @@ class MonitorRestorer:
         self.check_positions_until = time.monotonic() + POSITION_CHECK_SECONDS
         self.check()
 
+    def choose_adapter_mode(self, offered_modes):
+        # The driver offers the standard 1080p mode again once the link recovers.
+        if ADAPTER_SIZE in offered_modes:
+            self.untried_modes = list(ADAPTER_MODELINES)
+        if self.untried_modes:
+            return self.untried_modes[0]
+        return offered_modes[0]
+
     def needs_fix(self, layout, primary, saved):
         # Later than this, a moved monitor is the user rearranging them in Settings.
         if self.locked or time.monotonic() < self.check_positions_until:
             return (layout, primary) != saved
         geometry = layout[ADAPTER_OUTPUT]
-        return geometry is None or not geometry.startswith(f"{ADAPTER_SIZE}+")
+        saved_size = saved[0][ADAPTER_OUTPUT].split("+")[0]
+        return geometry is None or not geometry.startswith(f"{saved_size}+")
 
     def check(self):
         if self.failed_fixes >= MAX_FAILED_FIXES:
@@ -173,32 +204,46 @@ class MonitorRestorer:
         if not monitors_awake():
             self.schedule_check(WAKE_POLL_MS)
             return
-        xrandr_output = xrandr().stdout
+        xrandr_output = xrandr("--verbose").stdout
         layout, primary = current_layout(xrandr_output)
         if set(layout) != OUTPUTS:
             return
-        saved = saved_layout()
+        link_good, offered_modes = adapter_status(xrandr_output)
+        adapter_mode = self.choose_adapter_mode(offered_modes)
+        adapter_size = ADAPTER_SIZE if adapter_mode in ADAPTER_MODELINES else adapter_mode
+        saved = saved_layout(adapter_size)
         if saved is None:
             log(f"no layout for {sorted(OUTPUTS)} in {MONITORS_XML}")
             return
-        if not self.needs_fix(layout, primary, saved):
+        if link_good and not self.needs_fix(layout, primary, saved):
             return
 
         started = time.monotonic()
-        add_adapter_mode(xrandr_output)
-        applied = apply_layout(*saved)
-        seconds = time.monotonic() - started
-        if current_layout(xrandr().stdout) == saved:
+        add_adapter_modes(xrandr_output)
+        applied = apply_layout(*saved, adapter_mode)
+        time.sleep(LINK_CHECK_SECONDS)
+        xrandr_output = xrandr("--verbose").stdout
+        link_good, _ = adapter_status(xrandr_output)
+        if link_good and current_layout(xrandr_output) == saved:
             self.failed_fixes = 0
-            log(f"layout restored in {seconds:.1f}s, was {layout}")
+            seconds = time.monotonic() - started
+            log(f"layout restored with {adapter_mode} in {seconds:.1f}s, was {layout}")
             return
+
         self.failed_fixes += 1
-        log(f"restore failed ({self.failed_fixes}/{MAX_FAILED_FIXES}): {applied.stderr.strip()}")
+        reason = applied.stderr.strip() if link_good else "bad link"
+        log(f"{adapter_mode} failed ({self.failed_fixes}/{MAX_FAILED_FIXES}): {reason}")
+        # Every failed modeset can weaken the link further, so never repeat this one.
+        if adapter_mode in self.untried_modes:
+            self.untried_modes.remove(adapter_mode)
+        # Without --current, xrandr refreshes the modes the driver offers.
+        subprocess.run(["xrandr"], capture_output=True, timeout=15)
+        self.schedule_check(SETTLE_MS)
 
 
 def main():
-    # GNOME can restore the saved layout by itself only while this mode exists.
-    add_adapter_mode(xrandr().stdout)
+    # GNOME can restore the saved layout by itself only while the 60 Hz mode exists.
+    add_adapter_modes(xrandr().stdout)
     restorer = MonitorRestorer()
     restorer.check_with_positions()
     log("watching monitors")
