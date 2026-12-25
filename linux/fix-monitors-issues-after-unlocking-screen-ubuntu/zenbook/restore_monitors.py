@@ -25,6 +25,7 @@ SETTLE_MS = 250
 WAKE_POLL_MS = 300
 BLANK_DELAY_MS = 5000
 LINK_CHECK_SECONDS = 1
+ADAPTER_OFF_SECONDS = 4
 POSITION_CHECK_SECONDS = 30
 MAX_FAILED_FIXES = 3
 
@@ -220,6 +221,10 @@ class MonitorRestorer:
 
         started = time.monotonic()
         add_adapter_modes(xrandr_output)
+        # Right after GNOME changes the mode, another change can leave the adapter
+        # without a picture while its link still looks good. A pause in between avoids it.
+        xrandr("--output", ADAPTER_OUTPUT, "--off")
+        time.sleep(ADAPTER_OFF_SECONDS)
         applied = apply_layout(*saved, adapter_mode)
         time.sleep(LINK_CHECK_SECONDS)
         xrandr_output = xrandr("--verbose").stdout

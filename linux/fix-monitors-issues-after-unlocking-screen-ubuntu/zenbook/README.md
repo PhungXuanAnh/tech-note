@@ -22,6 +22,13 @@ lưu trong `~/.config/monitors.xml`. Nếu băng thông tụt thêm nên `1080rb
 - Không làm gì khi màn đang ngủ hoặc không đủ cả 3 màn. Sửa hỏng 3 lần liên tiếp thì dừng tới lần
   khóa/mở khóa sau.
 
+## Bộ chuyển mất hình dù máy báo bình thường
+
+GNOME hạ `DP-1` xuống 1680x1050 rồi script đổi lại ngay thì bộ chuyển có thể ngừng xuất hình, trong khi
+`xrandr` vẫn báo đúng độ phân giải và link `Good` (25/12/2026). Tắt `DP-1` 4 giây rồi bật lại thì có
+hình, nên script luôn tắt `DP-1` 4 giây trước khi áp layout. Máy không thấy được đoạn bộ chuyển → màn:
+nếu vẫn "No signal" thì kiểm tra cáp HDMI ở cả hai đầu.
+
 ## Khi đường truyền yếu dần
 
 Mỗi lần đổi chế độ thất bại có thể làm đường truyền của `DP-1` tụt thêm (25/12/2026: sau vài lần thử
