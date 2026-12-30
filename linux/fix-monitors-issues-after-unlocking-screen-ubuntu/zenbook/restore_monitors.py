@@ -21,7 +21,9 @@ ADAPTER_MODELINES = {
     "1080p50": "115.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync",
 }
 
-SETTLE_MS = 250
+# GNOME rearranges the monitors in several steps. Changing them before it has been
+# quiet this long makes both sides undo each other.
+SETTLE_MS = 2000
 WAKE_POLL_MS = 300
 BLANK_DELAY_MS = 5000
 LINK_CHECK_SECONDS = 1
@@ -90,6 +92,11 @@ def adapter_status(xrandr_output):
             if mode not in ADAPTER_MODELINES:
                 modes.append(mode)
     return link_good, modes
+
+
+def adapter_has_size(layout, size):
+    geometry = layout[ADAPTER_OUTPUT]
+    return geometry is not None and geometry.startswith(f"{size}+")
 
 
 def monitors_awake():
@@ -180,7 +187,7 @@ class MonitorRestorer:
 
     def check_with_positions(self):
         self.check_positions_until = time.monotonic() + POSITION_CHECK_SECONDS
-        self.check()
+        self.schedule_check(SETTLE_MS)
 
     def choose_adapter_mode(self, offered_modes):
         # The driver offers the standard 1080p mode again once the link recovers.
@@ -190,16 +197,16 @@ class MonitorRestorer:
             return self.untried_modes[0]
         return offered_modes[0]
 
-    def needs_fix(self, layout, primary, saved):
+    def needs_fix(self, layout, primary, saved, adapter_size):
         # Later than this, a moved monitor is the user rearranging them in Settings.
-        if self.locked or time.monotonic() < self.check_positions_until:
+        if time.monotonic() < self.check_positions_until:
             return (layout, primary) != saved
-        geometry = layout[ADAPTER_OUTPUT]
-        saved_size = saved[0][ADAPTER_OUTPUT].split("+")[0]
-        return geometry is None or not geometry.startswith(f"{saved_size}+")
+        return not adapter_has_size(layout, adapter_size)
 
     def check(self):
-        if self.failed_fixes >= MAX_FAILED_FIXES:
+        # HDMI-1 keeps reconnecting while the monitors sleep. Fixing the layout each time
+        # weakens the adapter's link, so wait for the unlock.
+        if self.locked or self.failed_fixes >= MAX_FAILED_FIXES:
             return
         # A modeset would switch sleeping monitors back on.
         if not monitors_awake():
@@ -216,15 +223,16 @@ class MonitorRestorer:
         if saved is None:
             log(f"no layout for {sorted(OUTPUTS)} in {MONITORS_XML}")
             return
-        if link_good and not self.needs_fix(layout, primary, saved):
+        if link_good and not self.needs_fix(layout, primary, saved, adapter_size):
             return
 
         started = time.monotonic()
         add_adapter_modes(xrandr_output)
-        # Right after GNOME changes the mode, another change can leave the adapter
-        # without a picture while its link still looks good. A pause in between avoids it.
-        xrandr("--output", ADAPTER_OUTPUT, "--off")
-        time.sleep(ADAPTER_OFF_SECONDS)
+        if not link_good or not adapter_has_size(layout, adapter_size):
+            # Right after GNOME changes the mode, another change can leave the adapter
+            # without a picture while its link still looks good. A pause in between avoids it.
+            xrandr("--output", ADAPTER_OUTPUT, "--off")
+            time.sleep(ADAPTER_OFF_SECONDS)
         applied = apply_layout(*saved, adapter_mode)
         time.sleep(LINK_CHECK_SECONDS)
         xrandr_output = xrandr("--verbose").stdout
@@ -236,10 +244,16 @@ class MonitorRestorer:
             return
 
         self.failed_fixes += 1
-        reason = applied.stderr.strip() if link_good else "bad link"
+        if not link_good:
+            reason = "bad link"
+        elif applied.returncode != 0:
+            reason = applied.stderr.strip()
+        else:
+            reason = "GNOME changed the layout meanwhile"
         log(f"{adapter_mode} failed ({self.failed_fixes}/{MAX_FAILED_FIXES}): {reason}")
-        # Every failed modeset can weaken the link further, so never repeat this one.
-        if adapter_mode in self.untried_modes:
+        # Every modeset the link can't carry weakens it further, so never repeat this one.
+        link_too_weak = not link_good or applied.returncode != 0
+        if link_too_weak and adapter_mode in self.untried_modes:
             self.untried_modes.remove(adapter_mode)
         # Without --current, xrandr refreshes the modes the driver offers.
         subprocess.run(["xrandr"], capture_output=True, timeout=15)
