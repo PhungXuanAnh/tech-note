@@ -10,11 +10,12 @@ from pathlib import Path
 from gi.repository import Gio, GLib
 
 MONITORS_XML = Path.home() / ".config/monitors.xml"
-OUTPUTS = {"eDP-1", "HDMI-1", "DP-1"}
+MONITOR_COUNT = 3
 
 # The USB-C adapter sometimes drops to a bandwidth too low for the standard
 # 148.5 MHz 1080p mode. These need less: 60 Hz first, then 50 Hz if that fails.
-ADAPTER_OUTPUT = "DP-1"
+# Its output is DP-1, DP-2, ... depending on the USB-C port it is plugged into.
+ADAPTER_PREFIX = "DP-"
 ADAPTER_SIZE = "1920x1080"
 ADAPTER_MODELINES = {
     "1080rb": "138.50 1920 1968 2000 2080 1080 1083 1088 1111 +hsync -vsync",
@@ -42,22 +43,37 @@ def xrandr(*args):
     )
 
 
-def saved_layout(adapter_size):
-    """Return ({output: "WxH+X+Y"}, primary output) from monitors.xml, or None."""
+def find_adapter(layout):
+    """Return the output the USB-C adapter is on, or None."""
+    for output in layout:
+        if output.startswith(ADAPTER_PREFIX):
+            return output
+    return None
+
+
+def saved_layout(monitors, adapter, adapter_size):
+    """Return ({output: "WxH+X+Y"}, primary output) saved for these monitors, or None.
+
+    monitors holds (output, serial) pairs: the same outputs are saved once per way
+    the two external monitors were plugged in.
+    """
     for configuration in ET.parse(MONITORS_XML).iter("configuration"):
         layout = {}
+        saved_monitors = set()
         primary = None
         for logical_monitor in configuration.iter("logicalmonitor"):
             output = logical_monitor.findtext("monitor/monitorspec/connector")
+            serial = logical_monitor.findtext("monitor/monitorspec/serial")
+            saved_monitors.add((output, serial))
             width = logical_monitor.findtext("monitor/mode/width")
             height = logical_monitor.findtext("monitor/mode/height")
             size = f"{width}x{height}"
-            if output == ADAPTER_OUTPUT:
+            if output == adapter:
                 size = adapter_size
             layout[output] = f"{size}+{logical_monitor.findtext('x')}+{logical_monitor.findtext('y')}"
             if logical_monitor.findtext("primary") == "yes":
                 primary = output
-        if set(layout) == OUTPUTS:
+        if saved_monitors == monitors:
             return layout, primary
     return None
 
@@ -77,14 +93,14 @@ def current_layout(xrandr_output):
     return layout, primary
 
 
-def adapter_status(xrandr_output):
+def adapter_status(xrandr_output, adapter):
     """Return (whether the link is good, modes the driver offers, largest first)."""
     link_good = True
     modes = []
     in_adapter_section = False
     for line in xrandr_output.splitlines():
         if re.match(r"\S", line):
-            in_adapter_section = line.startswith(f"{ADAPTER_OUTPUT} ")
+            in_adapter_section = line.startswith(f"{adapter} ")
         elif in_adapter_section and "link-status:" in line:
             link_good = line.split()[1] == "Good"
         elif in_adapter_section and "MHz" in line:
@@ -94,8 +110,8 @@ def adapter_status(xrandr_output):
     return link_good, modes
 
 
-def adapter_has_size(layout, size):
-    geometry = layout[ADAPTER_OUTPUT]
+def adapter_has_size(layout, adapter, size):
+    geometry = layout[adapter]
     return geometry is not None and geometry.startswith(f"{size}+")
 
 
@@ -110,18 +126,18 @@ def gnome_blanked_monitors():
     return "Monitor is Off" in screen_state
 
 
-def add_adapter_modes(xrandr_output):
+def add_adapter_modes(xrandr_output, adapter):
     for mode, modeline in ADAPTER_MODELINES.items():
         if mode not in xrandr_output:
             xrandr("--newmode", mode, *modeline.split())
-        xrandr("--addmode", ADAPTER_OUTPUT, mode)
+        xrandr("--addmode", adapter, mode)
 
 
-def apply_layout(layout, primary, adapter_mode):
+def apply_layout(layout, primary, adapter, adapter_mode):
     args = []
     for output, geometry in layout.items():
         size, x, y = geometry.split("+")
-        mode = adapter_mode if output == ADAPTER_OUTPUT else size
+        mode = adapter_mode if output == adapter else size
         args += ["--output", output, "--mode", mode, "--pos", f"{x}x{y}"]
         if output == primary:
             args.append("--primary")
@@ -146,6 +162,24 @@ class MonitorRestorer:
         self.session_bus.signal_subscribe(
             None, interface, signal, None, None, Gio.DBusSignalFlags.NONE, callback
         )
+
+    def connected_monitors(self):
+        """Return the (output, serial) pairs of the connected monitors."""
+        state = self.session_bus.call_sync(
+            "org.gnome.Mutter.DisplayConfig",
+            "/org/gnome/Mutter/DisplayConfig",
+            "org.gnome.Mutter.DisplayConfig",
+            "GetCurrentState",
+            None,
+            None,
+            Gio.DBusCallFlags.NONE,
+            -1,
+            None,
+        )
+        monitors = set()
+        for (output, _vendor, _product, serial), _modes, _properties in state.unpack()[1]:
+            monitors.add((output, serial))
+        return monitors
 
     def on_monitors_changed(self, *_):
         self.schedule_check(SETTLE_MS)
@@ -197,11 +231,11 @@ class MonitorRestorer:
             return self.untried_modes[0]
         return offered_modes[0]
 
-    def needs_fix(self, layout, primary, saved, adapter_size):
+    def needs_fix(self, layout, primary, saved, adapter, adapter_size):
         # Later than this, a moved monitor is the user rearranging them in Settings.
         if time.monotonic() < self.check_positions_until:
             return (layout, primary) != saved
-        return not adapter_has_size(layout, adapter_size)
+        return not adapter_has_size(layout, adapter, adapter_size)
 
     def check(self):
         # HDMI-1 keeps reconnecting while the monitors sleep. Fixing the layout each time
@@ -214,29 +248,31 @@ class MonitorRestorer:
             return
         xrandr_output = xrandr("--verbose").stdout
         layout, primary = current_layout(xrandr_output)
-        if set(layout) != OUTPUTS:
+        adapter = find_adapter(layout)
+        if adapter is None or len(layout) != MONITOR_COUNT:
             return
-        link_good, offered_modes = adapter_status(xrandr_output)
+        link_good, offered_modes = adapter_status(xrandr_output, adapter)
         adapter_mode = self.choose_adapter_mode(offered_modes)
         adapter_size = ADAPTER_SIZE if adapter_mode in ADAPTER_MODELINES else adapter_mode
-        saved = saved_layout(adapter_size)
+        monitors = self.connected_monitors()
+        saved = saved_layout(monitors, adapter, adapter_size)
         if saved is None:
-            log(f"no layout for {sorted(OUTPUTS)} in {MONITORS_XML}")
+            log(f"no layout for {sorted(monitors)} in {MONITORS_XML}")
             return
-        if link_good and not self.needs_fix(layout, primary, saved, adapter_size):
+        if link_good and not self.needs_fix(layout, primary, saved, adapter, adapter_size):
             return
 
         started = time.monotonic()
-        add_adapter_modes(xrandr_output)
-        if not link_good or not adapter_has_size(layout, adapter_size):
+        add_adapter_modes(xrandr_output, adapter)
+        if not link_good or not adapter_has_size(layout, adapter, adapter_size):
             # Right after GNOME changes the mode, another change can leave the adapter
             # without a picture while its link still looks good. A pause in between avoids it.
-            xrandr("--output", ADAPTER_OUTPUT, "--off")
+            xrandr("--output", adapter, "--off")
             time.sleep(ADAPTER_OFF_SECONDS)
-        applied = apply_layout(*saved, adapter_mode)
+        applied = apply_layout(*saved, adapter, adapter_mode)
         time.sleep(LINK_CHECK_SECONDS)
         xrandr_output = xrandr("--verbose").stdout
-        link_good, _ = adapter_status(xrandr_output)
+        link_good, _ = adapter_status(xrandr_output, adapter)
         if link_good and current_layout(xrandr_output) == saved:
             self.failed_fixes = 0
             seconds = time.monotonic() - started
@@ -262,7 +298,11 @@ class MonitorRestorer:
 
 def main():
     # GNOME can restore the saved layout by itself only while the 60 Hz mode exists.
-    add_adapter_modes(xrandr().stdout)
+    xrandr_output = xrandr().stdout
+    layout, _ = current_layout(xrandr_output)
+    adapter = find_adapter(layout)
+    if adapter is not None:
+        add_adapter_modes(xrandr_output, adapter)
     restorer = MonitorRestorer()
     restorer.check_with_positions()
     log("watching monitors")

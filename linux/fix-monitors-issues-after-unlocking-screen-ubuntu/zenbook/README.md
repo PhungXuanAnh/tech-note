@@ -8,6 +8,9 @@ Màn nối qua bộ chuyển USB-C sang HDMI (`DP-1`) đôi khi bị hạ băng 
 (148,5 MHz). GNOME không dùng được layout đã lưu nên xếp cả 3 màn thành một hàng ngang, `DP-1` còn
 1680x1050.
 
+Bộ chuyển có thể là `DP-1` hoặc `DP-2`, tùy cắm vào cổng USB-C nào. Script tự nhận cổng đang dùng; tài
+liệu này gọi chung là `DP-1`.
+
 ## Cách sửa
 
 `restore_monitors.py` thêm chế độ `1080rb` (1920x1080, 138,5 MHz) cho `DP-1` rồi áp lại layout đang
@@ -21,8 +24,16 @@ lưu trong `~/.config/monitors.xml`. Nếu băng thông tụt thêm nên `1080rb
   trí màn trong Settings. Layout mới được dùng sau khi bấm "Keep Changes".
 - Khi đang khóa, nếu màn bị sáng lên lại trong lúc GNOME muốn tắt: chờ 5 giây rồi tắt lại, tối đa
   một lần mỗi lần khóa để tránh nháy liên tục.
+- Chọn layout đã lưu theo cả tên cổng lẫn số serial của màn, vì `monitors.xml` giữ riêng một layout cho
+  mỗi cách cắm (hai màn ngoài đổi cáp cho nhau là layout khác). Cách cắm chưa có layout thì log ghi
+  `no layout for ...`: xếp màn trong Settings rồi bấm "Keep Changes".
 - Không làm gì khi màn đang ngủ hoặc không đủ cả 3 màn. Sửa hỏng 3 lần liên tiếp thì dừng tới lần
   khóa/mở khóa sau.
+
+## Đừng bấm "Keep Changes" khi `DP-1` đang 1680x1050
+
+Vị trí lỗi sẽ đè lên layout đúng và script khôi phục theo vị trí lỗi đó (30/12/2026: màn 3 lệch xuống
+112 px). GNOME giữ bản ngay trước đó ở `~/.config/monitors.xml~`, có thể lấy lại từ đây.
 
 ## Bộ chuyển mất hình dù máy báo bình thường
 
